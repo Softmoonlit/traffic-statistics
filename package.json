@@ -1,0 +1,12 @@
+{
+  "name": "traffic-statistics-plugin",
+  "version": "1.0.0",
+  "description": "GUI.for.Clash 流量统计插件 - 带可视化 UI",
+  "scripts": {
+    "build": "node build.js",
+    "build:dev": "node build.js --dev",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": ["clash", "gui", "traffic", "statistics"],
+  "license": "GPL-3.0"
+}
