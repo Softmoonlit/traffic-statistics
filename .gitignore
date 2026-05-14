@@ -26,6 +26,7 @@ __pycache__/
 
 # AI 代理与本地规划工作区
 .agents/
+skills-lock.json
 .scratch/
 docs/
 CONTEXT.md
