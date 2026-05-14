@@ -8,7 +8,9 @@ window[Plugin.id] = window[Plugin.id] || {
     data: null,
     tagsConfig: {},
     lastConnections: {},
-    unregs: []
+    unregs: [],
+    isDirty: false,
+    isSaving: false
   }
 }
 
@@ -173,9 +175,20 @@ const initMonthlyData = async () => {
 }
 
 const saveMonthlyData = async () => {
-  if (!store.currentMonth || !store.data) return
-  const path = `${PATH}/${store.currentMonth}${DataVersion}.json`
-  await Plugins.WriteFile(path, JSON.stringify(store.data))
+  if (!store.currentMonth || !store.data || store.isSaving || !store.isDirty) return
+  
+  store.isSaving = true
+  store.isDirty = false
+  
+  try {
+    const path = `${PATH}/${store.currentMonth}${DataVersion}.json`
+    await Plugins.WriteFile(path, JSON.stringify(store.data))
+  } catch (err) {
+    store.isDirty = true
+    console.error(`[${Plugin.name}] Save failed`, err)
+  } finally {
+    store.isSaving = false
+  }
 }
 
 const updateStats = (target, diffUp, diffDown, isNew, info) => {
@@ -187,6 +200,8 @@ const updateStats = (target, diffUp, diffDown, isNew, info) => {
   addTraffic(ensureTrafficBucket(target.summary, bucketScope, true), diffUp, diffDown, isNew, true)
 
   addTraffic(ensureTrafficBucket(ensureTrafficDetailBucket(target, { ...info, node: normalizedNode }), bucketScope, true), diffUp, diffDown, isNew, true)
+  
+  store.isDirty = true
 }
 
 const handleConnections = async (data) => {
@@ -257,6 +272,13 @@ const Start = async (params = Plugin) => {
   )
   await Plugins.StartServer(params.ApiAddress, Plugin.id, async (req, res) => router.match(req, res))
   registerHandler()
+
+  // 定时自动保存数据，每 5 分钟保存一次
+  const timer = setInterval(() => {
+    saveMonthlyData().catch(err => console.error(`[${Plugin.name}] Auto save error:`, err))
+  }, 5 * 60 * 1000)
+  store.unregs.push(() => clearInterval(timer))
+
   return 1
 }
 
