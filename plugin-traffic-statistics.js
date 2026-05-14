@@ -158,12 +158,9 @@ const ensureScopedBucket = (map, key, hasHits = true) => {
   return map[key]
 }
 
-const ensureTrafficDetailBucket = (target, info) => {
+const ensureTrafficDetailBucket = (target, record) => {
   if (!target.trafficDetails) target.trafficDetails = {}
-  const policyGroup = info.policyGroup || NO_POLICY_GROUP
-  const processPath = info.process || 'system'
-  const keyParts = [getTrafficDetailRoot(info.fqdn), info.fqdn, info.node || 'DIRECT', policyGroup, processPath]
-  const key = JSON.stringify(keyParts)
+  const key = attribution.attributionToKey(record)
   if (!target.trafficDetails[key]) {
     target.trafficDetails[key] = createScopedBucket()
   }
@@ -250,10 +247,11 @@ const updateStats = (target, diffUp, diffDown, isNew, info) => {
   const { node } = info
   const normalizedNode = node || 'DIRECT'
   const bucketScope = getBucketScope(normalizedNode)
+  const record = { ...info, node: normalizedNode }
 
   addTraffic(ensureTrafficBucket(target.summary, bucketScope, true), diffUp, diffDown, isNew, true)
 
-  addTraffic(ensureTrafficBucket(ensureTrafficDetailBucket(target, { ...info, node: normalizedNode }), bucketScope, true), diffUp, diffDown, isNew, true)
+  addTraffic(ensureTrafficBucket(ensureTrafficDetailBucket(target, record), bucketScope, true), diffUp, diffDown, isNew, true)
   
   store.isDirty = true
 }
@@ -288,13 +286,11 @@ const handleConnections = async (data) => {
       }
 
       const host = metadata.host || metadata.destinationIP || 'unknown'
+      const record = attribution.attributeConnection(chains, host, metadata.processPath)
       const info = {
-        ...getChainAttribution(chains),
-        fqdn: host,
-        root: getRootDomain(host),
-        process: metadata.processPath || 'system',
+        ...record,
         rule: rule || 'Match',
-        tags: store.tagsConfig[getRootDomain(host)] || store.tagsConfig[host] || [],
+        tags: store.tagsConfig[record.rootDomain] || store.tagsConfig[record.domain] || [],
         clientIP
       }
       const isNew = prev.download === 0

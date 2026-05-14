@@ -29,9 +29,9 @@ test('应该将 DIRECT 节点流量完全累加到 nonProxy 项', () => {
 
   plugin.updateStats(target, 100, 200, true, {
     node: 'DIRECT',
-    fqdn: 'example.com',
-    root: 'example.com',
-    process: 'curl',
+    domain: 'example.com',
+    rootDomain: 'example.com',
+    processPath: 'curl',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -44,9 +44,9 @@ test('应该将 REJECT 节点流量完全累加到 nonProxy 项', () => {
 
   plugin.updateStats(target, 30, 40, true, {
     node: 'REJECT',
-    fqdn: 'blocked.example.com',
-    root: 'example.com',
-    process: 'curl',
+    domain: 'blocked.example.com',
+    rootDomain: 'example.com',
+    processPath: 'curl',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -59,9 +59,9 @@ test('应该将代理节点流量完全累加到 proxy 项', () => {
 
   plugin.updateStats(target, 11, 22, true, {
     node: 'US-Proxy',
-    fqdn: 'proxy.example.com',
-    root: 'example.com',
-    process: 'curl',
+    domain: 'proxy.example.com',
+    rootDomain: 'example.com',
+    processPath: 'curl',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -74,9 +74,9 @@ test('同一域名在代理与非代理流量下应分别累加', () => {
 
   plugin.updateStats(target, 10, 20, true, {
     node: 'DIRECT',
-    fqdn: 'mixed.example.com',
-    root: 'example.com',
-    process: 'curl',
+    domain: 'mixed.example.com',
+    rootDomain: 'example.com',
+    processPath: 'curl',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -84,9 +84,9 @@ test('同一域名在代理与非代理流量下应分别累加', () => {
 
   plugin.updateStats(target, 7, 13, true, {
     node: 'US-Proxy',
-    fqdn: 'mixed.example.com',
-    root: 'example.com',
-    process: 'curl',
+    domain: 'mixed.example.com',
+    rootDomain: 'example.com',
+    processPath: 'curl',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -187,9 +187,9 @@ test('联合明细行应该按联合键聚合并投影为展示字段', () => {
   plugin.updateStats(target, 100, 200, true, {
     node: 'HK-Node',
     policyGroup: '谷歌',
-    fqdn: 'video.google.com',
-    root: 'google.com',
-    process: 'C:\\Program Files\\Browser\\browser.exe',
+    domain: 'video.google.com',
+    rootDomain: 'google.com',
+    processPath: 'C:\\Program Files\\Browser\\browser.exe',
     rule: 'Rule-1',
     tags: [],
     clientIP: '127.0.0.1'
@@ -197,9 +197,9 @@ test('联合明细行应该按联合键聚合并投影为展示字段', () => {
   plugin.updateStats(target, 50, 70, false, {
     node: 'HK-Node',
     policyGroup: '谷歌',
-    fqdn: 'video.google.com',
-    root: 'google.com',
-    process: 'C:\\Program Files\\Browser\\browser.exe',
+    domain: 'video.google.com',
+    rootDomain: 'google.com',
+    processPath: 'C:\\Program Files\\Browser\\browser.exe',
     rule: 'Rule-1',
     tags: [],
     clientIP: '127.0.0.1'
@@ -224,10 +224,7 @@ test('联合明细行应该按 chains 两端提取最终节点和命中策略组
   const target = plugin.createEmptyStats();
 
   plugin.updateStats(target, 10, 20, true, {
-    ...plugin.getChainAttribution(['TW-Node', 'Auto-Group', '谷歌']),
-    fqdn: 'www.google.com',
-    root: 'google.com',
-    process: '/usr/bin/curl',
+    ...plugin.attribution.attributeConnection(['TW-Node', 'Auto-Group', '谷歌'], 'www.google.com', '/usr/bin/curl'),
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -245,10 +242,7 @@ test('联合明细行应该处理单元素 chains 与 DIRECT/REJECT 空策略组
 
   for (const [chains, down] of [[['DIRECT'], 10], [['REJECT'], 20]]) {
     plugin.updateStats(target, 1, down, true, {
-      ...plugin.getChainAttribution(chains),
-      fqdn: `${chains[0].toLowerCase()}.example.com`,
-      root: 'example.com',
-      process: 'system',
+      ...plugin.attribution.attributeConnection(chains, `${chains[0].toLowerCase()}.example.com`, 'system'),
       rule: 'Match',
       tags: [],
       clientIP: '127.0.0.1'
@@ -266,10 +260,7 @@ test('联合明细行应该保留 DIRECT/REJECT 的上层命中策略组', () =>
   const target = plugin.createEmptyStats();
 
   plugin.updateStats(target, 3, 4, true, {
-    ...plugin.getChainAttribution(['DIRECT', '国内']),
-    fqdn: 'direct.example.com',
-    root: 'example.com',
-    process: 'system',
+    ...plugin.attribution.attributeConnection(['DIRECT', '国内'], 'direct.example.com', 'system'),
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -284,11 +275,6 @@ test('联合明细行应该保留 DIRECT/REJECT 的上层命中策略组', () =>
     down: 4,
     hits: 1
   });
-
-  assert.deepStrictEqual(plugin.getChainAttribution(['DIRECT', '直连']), {
-    node: 'DIRECT',
-    policyGroup: '直连'
-  });
 });
 
 test('联合明细行应该将非域名目标根域名投影为展示文案', () => {
@@ -296,10 +282,10 @@ test('联合明细行应该将非域名目标根域名投影为展示文案', ()
 
   plugin.updateStats(target, 1, 2, true, {
     node: 'DIRECT',
-    policyGroup: '__NO_POLICY_GROUP__',
-    fqdn: '192.0.2.1',
-    root: '192.0.2.1',
-    process: 'system',
+    policyGroup: null,
+    domain: '192.0.2.1',
+    rootDomain: null,
+    processPath: 'system',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -318,8 +304,8 @@ test('联合明细行应该按完整进程路径聚合而不是进程名', () =>
   const baseInfo = {
     node: 'US-Proxy',
     policyGroup: '节点',
-    fqdn: 'api.example.com',
-    root: 'example.com',
+    domain: 'api.example.com',
+    rootDomain: 'example.com',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -327,11 +313,11 @@ test('联合明细行应该按完整进程路径聚合而不是进程名', () =>
 
   plugin.updateStats(target, 1, 2, true, {
     ...baseInfo,
-    process: 'C:\\Tools\\curl.exe'
+    processPath: 'C:\\Tools\\curl.exe'
   });
   plugin.updateStats(target, 3, 4, true, {
     ...baseInfo,
-    process: 'D:\\Tools\\curl.exe'
+    processPath: 'D:\\Tools\\curl.exe'
   });
 
   const rows = plugin.buildTrafficDetailItems(target, 'all').sort((a, b) => a.processPath.localeCompare(b.processPath));
@@ -344,10 +330,10 @@ test('联合明细接口应该返回默认每页 50 且按下载降序的分页�
   const monthlyStats = plugin.createMonthlyStats();
   plugin.updateStats(monthlyStats, 1, 20, true, {
     node: 'DIRECT',
-    policyGroup: '__NO_POLICY_GROUP__',
-    fqdn: '192.0.2.1',
-    root: '192.0.2.1',
-    process: 'system',
+    policyGroup: null,
+    domain: '192.0.2.1',
+    rootDomain: null,
+    processPath: 'system',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -355,9 +341,9 @@ test('联合明细接口应该返回默认每页 50 且按下载降序的分页�
   plugin.updateStats(monthlyStats, 1, 40, true, {
     node: 'US-Proxy',
     policyGroup: '节点',
-    fqdn: 'api.example.com',
-    root: 'example.com',
-    process: '/usr/bin/curl',
+    domain: 'api.example.com',
+    rootDomain: 'example.com',
+    processPath: '/usr/bin/curl',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -389,10 +375,10 @@ test('概览与联合明细接口应该按相同作用域和日期筛选', async
 
   plugin.updateStats(monthlyStats, 1, 10, true, {
     node: 'DIRECT',
-    policyGroup: '__NO_POLICY_GROUP__',
-    fqdn: 'direct.example.com',
-    root: 'example.com',
-    process: 'system',
+    policyGroup: null,
+    domain: 'direct.example.com',
+    rootDomain: 'example.com',
+    processPath: 'system',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -400,9 +386,9 @@ test('概览与联合明细接口应该按相同作用域和日期筛选', async
   plugin.updateStats(monthlyStats, 3, 30, true, {
     node: 'US-Proxy',
     policyGroup: '节点',
-    fqdn: 'proxy.example.com',
-    root: 'example.com',
-    process: '/usr/bin/curl',
+    domain: 'proxy.example.com',
+    rootDomain: 'example.com',
+    processPath: '/usr/bin/curl',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -410,9 +396,9 @@ test('概览与联合明细接口应该按相同作用域和日期筛选', async
   plugin.updateStats(monthlyStats.daily['12'], 2, 20, true, {
     node: 'US-Proxy',
     policyGroup: '节点',
-    fqdn: 'daily.example.com',
-    root: 'example.com',
-    process: '/usr/bin/curl',
+    domain: 'daily.example.com',
+    rootDomain: 'example.com',
+    processPath: '/usr/bin/curl',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -448,10 +434,10 @@ test('联合明细接口按作用域过滤掉当前作用域没有统计值的�
   const monthlyStats = plugin.createMonthlyStats();
   plugin.updateStats(monthlyStats, 1, 10, true, {
     node: 'DIRECT',
-    policyGroup: '__NO_POLICY_GROUP__',
-    fqdn: 'direct.example.com',
-    root: 'example.com',
-    process: 'system',
+    policyGroup: null,
+    domain: 'direct.example.com',
+    rootDomain: 'example.com',
+    processPath: 'system',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -459,9 +445,9 @@ test('联合明细接口按作用域过滤掉当前作用域没有统计值的�
   plugin.updateStats(monthlyStats, 3, 30, true, {
     node: 'US-Proxy',
     policyGroup: '节点',
-    fqdn: 'proxy.example.com',
-    root: 'example.com',
-    process: '/usr/bin/curl',
+    domain: 'proxy.example.com',
+    rootDomain: 'example.com',
+    processPath: '/usr/bin/curl',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -492,15 +478,15 @@ test('联合明细接口按作用域过滤掉当前作用域没有统计值的�
 test('联合明细接口支持排序、分页和跨分页返回契约', async () => {
   const monthlyStats = plugin.createMonthlyStats();
   for (let i = 1; i <= 12; i++) {
-    plugin.updateStats(monthlyStats, i, 120 - i, true, {
-      node: 'US-Proxy',
-      policyGroup: '节点',
-      fqdn: `row-${String(i).padStart(2, '0')}.example.com`,
-      root: 'example.com',
-      process: '/usr/bin/curl',
-      rule: 'Match',
-      tags: [],
-      clientIP: '127.0.0.1'
+      plugin.updateStats(monthlyStats, i, 120 - i, true, {
+        node: 'US-Proxy',
+        policyGroup: '节点',
+        domain: `row-${String(i).padStart(2, '0')}.example.com`,
+        rootDomain: 'example.com',
+        processPath: '/usr/bin/curl',
+        rule: 'Match',
+        tags: [],
+        clientIP: '127.0.0.1'
     });
   }
   global.Plugins.ReadFile = async () => JSON.stringify(monthlyStats);
@@ -525,15 +511,15 @@ test('联合明细接口支持排序、分页和跨分页返回契约', async ()
 test('联合明细接口对排序字段、分页大小和页码使用稳定默认值', async () => {
   const monthlyStats = plugin.createMonthlyStats();
   for (let i = 1; i <= 3; i++) {
-    plugin.updateStats(monthlyStats, i, i * 10, true, {
-      node: 'US-Proxy',
-      policyGroup: '节点',
-      fqdn: `default-${i}.example.com`,
-      root: 'example.com',
-      process: '/usr/bin/curl',
-      rule: 'Match',
-      tags: [],
-      clientIP: '127.0.0.1'
+      plugin.updateStats(monthlyStats, i, i * 10, true, {
+        node: 'US-Proxy',
+        policyGroup: '节点',
+        domain: `default-${i}.example.com`,
+        rootDomain: 'example.com',
+        processPath: '/usr/bin/curl',
+        rule: 'Match',
+        tags: [],
+        clientIP: '127.0.0.1'
     });
   }
   global.Plugins.ReadFile = async () => JSON.stringify(monthlyStats);
@@ -567,9 +553,9 @@ test('联合明细接口支持按连接数排序', async () => {
       plugin.updateStats(monthlyStats, 1, 10, true, {
         node: 'US-Proxy',
         policyGroup: '节点',
-        fqdn: row.domain,
-        root: 'example.com',
-        process: '/usr/bin/curl',
+        domain: row.domain,
+        rootDomain: 'example.com',
+        processPath: '/usr/bin/curl',
         rule: 'Match',
         tags: [],
         clientIP: '127.0.0.1'
@@ -596,10 +582,10 @@ test('联合明细接口支持关键词搜索并忽略展示占位文案', async
   const monthlyStats = plugin.createMonthlyStats();
   plugin.updateStats(monthlyStats, 2, 20, true, {
     node: 'DIRECT',
-    policyGroup: '__NO_POLICY_GROUP__',
-    fqdn: 'direct.example.com',
-    root: 'example.com',
-    process: '/usr/local/bin/system-proxy',
+    policyGroup: null,
+    domain: 'direct.example.com',
+    rootDomain: 'example.com',
+    processPath: '/usr/local/bin/system-proxy',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -607,9 +593,9 @@ test('联合明细接口支持关键词搜索并忽略展示占位文案', async
   plugin.updateStats(monthlyStats, 3, 30, true, {
     node: 'US-Proxy',
     policyGroup: '节点',
-    fqdn: 'proxy.example.com',
-    root: 'example.com',
-    process: '/usr/bin/curl',
+    domain: 'proxy.example.com',
+    rootDomain: 'example.com',
+    processPath: '/usr/bin/curl',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'
@@ -657,9 +643,9 @@ test('概览与联合明细接口应该按指定月份读取历史月数据', as
   plugin.updateStats(archivedStats.daily['3'], 4, 40, true, {
     node: 'HK-Proxy',
     policyGroup: '节点',
-    fqdn: 'archive.example.com',
-    root: 'example.com',
-    process: '/usr/bin/curl',
+    domain: 'archive.example.com',
+    rootDomain: 'example.com',
+    processPath: '/usr/bin/curl',
     rule: 'Match',
     tags: [],
     clientIP: '127.0.0.1'

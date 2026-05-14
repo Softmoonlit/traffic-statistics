@@ -83,6 +83,60 @@ const isNonProxyNodeName = (name) => {
   return name === 'DIRECT' || name === 'REJECT'
 }
 
+const _SENTINEL_NON_DOMAIN = '__NON_DOMAIN_TARGET__'
+const _SENTINEL_NO_POLICY = '__NO_POLICY_GROUP__'
+
+const attribution = {
+  attributeConnection(chains, host, processPath) {
+    const validChains = Array.isArray(chains) ? chains.filter(Boolean) : []
+    const node = validChains.length > 0 ? validChains[0] : 'DIRECT'
+    const policyGroup = validChains.length > 1 ? validChains[validChains.length - 1] : null
+    const domain = host || 'unknown'
+    const rootDomain = attribution.getRootDomain(domain)
+    const isDomain = isDomainTarget(domain)
+    return {
+      rootDomain: isDomain ? rootDomain : null,
+      domain,
+      node,
+      policyGroup,
+      processPath: processPath || 'system'
+    }
+  },
+
+  getRootDomain(host) {
+    return getRootDomain(host)
+  },
+
+  attributionToKey(record) {
+    return JSON.stringify([
+      record.rootDomain === null ? _SENTINEL_NON_DOMAIN : record.rootDomain,
+      record.domain,
+      record.node || 'DIRECT',
+      record.policyGroup === null ? _SENTINEL_NO_POLICY : record.policyGroup,
+      record.processPath || 'system'
+    ])
+  },
+
+  keyToAttribution(key) {
+    try {
+      const [rootDomainRaw, domain, node, policyGroupRaw, processPath] = JSON.parse(key)
+      return {
+        rootDomain: rootDomainRaw === _SENTINEL_NON_DOMAIN ? null : rootDomainRaw,
+        domain,
+        node: node || 'DIRECT',
+        policyGroup: policyGroupRaw === _SENTINEL_NO_POLICY ? null : policyGroupRaw,
+        processPath: processPath || 'system'
+      }
+    } catch (e) {
+      return null
+    }
+  },
+
+  isNonProxyNodeName(name) {
+    return isNonProxyNodeName(name)
+  }
+}
+
 const cleanMonthFilename = (filename) => {
   const match = filename.match(/^(\d{4}-\d{2})-v2\.json$/)
   return match ? match[1] : null
@@ -104,12 +158,9 @@ const ensureScopedBucket = (map, key, hasHits = true) => {
   return map[key]
 }
 
-const ensureTrafficDetailBucket = (target, info) => {
+const ensureTrafficDetailBucket = (target, record) => {
   if (!target.trafficDetails) target.trafficDetails = {}
-  const policyGroup = info.policyGroup || NO_POLICY_GROUP
-  const processPath = info.process || 'system'
-  const keyParts = [getTrafficDetailRoot(info.fqdn), info.fqdn, info.node || 'DIRECT', policyGroup, processPath]
-  const key = JSON.stringify(keyParts)
+  const key = attribution.attributionToKey(record)
   if (!target.trafficDetails[key]) {
     target.trafficDetails[key] = createScopedBucket()
   }
@@ -196,10 +247,11 @@ const updateStats = (target, diffUp, diffDown, isNew, info) => {
   const { node } = info
   const normalizedNode = node || 'DIRECT'
   const bucketScope = getBucketScope(normalizedNode)
+  const record = { ...info, node: normalizedNode }
 
   addTraffic(ensureTrafficBucket(target.summary, bucketScope, true), diffUp, diffDown, isNew, true)
 
-  addTraffic(ensureTrafficBucket(ensureTrafficDetailBucket(target, { ...info, node: normalizedNode }), bucketScope, true), diffUp, diffDown, isNew, true)
+  addTraffic(ensureTrafficBucket(ensureTrafficDetailBucket(target, record), bucketScope, true), diffUp, diffDown, isNew, true)
   
   store.isDirty = true
 }
@@ -234,13 +286,11 @@ const handleConnections = async (data) => {
       }
 
       const host = metadata.host || metadata.destinationIP || 'unknown'
+      const record = attribution.attributeConnection(chains, host, metadata.processPath)
       const info = {
-        ...getChainAttribution(chains),
-        fqdn: host,
-        root: getRootDomain(host),
-        process: metadata.processPath || 'system',
+        ...record,
         rule: rule || 'Match',
-        tags: store.tagsConfig[getRootDomain(host)] || store.tagsConfig[host] || [],
+        tags: store.tagsConfig[record.rootDomain] || store.tagsConfig[record.domain] || [],
         clientIP
       }
       const isNew = prev.download === 0
@@ -570,417 +620,15 @@ const getEmbeddedUI = () => {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>流量统计</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
-  <style>
-    [v-cloak] { display: none; }
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 3px; }
-    ::-webkit-scrollbar-thumb:hover { background: #6b7280; }
-  </style>
 </head>
-<body class="bg-gray-900 text-gray-100 min-h-screen">
-  <div id="app" v-cloak>
-    <!-- 顶部导航 -->
-    <header class="bg-gray-800 border-b border-gray-700 sticky top-0 z-50">
-      <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
-        <h1 class="text-xl font-bold">流量统计</h1>
-        <div class="flex items-center gap-4">
-          <!-- 月份选择 -->
-          <select v-model="selectedMonth" class="bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm">
-            <option value="">当前月份</option>
-            <option v-for="m in historyMonths" :key="m" :value="m">{{ m }}</option>
-          </select>
-          <select v-model="selectedDay" class="bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm">
-            <option value="">全部日期</option>
-            <option v-for="d in dayOptions" :key="d" :value="d">{{ d }}日</option>
-          </select>
-          <div class="inline-flex rounded-lg overflow-hidden border border-gray-600 text-sm">
-            <button v-for="scope in scopeOptions" :key="scope.value" @click="setScope(scope.value)"
-              :class="currentScope === scope.value ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-300 hover:bg-gray-600'"
-              class="px-3 py-1.5 transition-colors">
-              {{ scope.label }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </header>
-
-    <!-- 主内容区 -->
-    <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
-      <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
-          <div class="text-gray-400 text-sm">总上传</div>
-          <div class="text-2xl font-bold text-blue-400">{{ formatBytes(overview?.month_summary?.up || 0) }}</div>
-        </div>
-        <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
-          <div class="text-gray-400 text-sm">总下载</div>
-          <div class="text-2xl font-bold text-green-400">{{ formatBytes(overview?.month_summary?.down || 0) }}</div>
-        </div>
-        <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
-          <div class="text-gray-400 text-sm">当前视图</div>
-          <div class="text-2xl font-bold text-purple-400">{{ scopeLabel }}</div>
-        </div>
-        <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
-          <div class="text-gray-400 text-sm">统计月份</div>
-          <div class="text-2xl font-bold">{{ currentMonth || '-' }}</div>
-        </div>
-      </section>
-
-      <section class="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
-        <div class="px-4 py-3 border-b border-gray-700 flex flex-wrap items-center justify-between gap-4">
-          <h2 class="font-semibold flex items-center gap-2">
-            <span>流量统计明细</span>
-            <span v-if="trafficDetails.data" class="text-sm text-gray-400">({{ trafficDetails.data.total }} 条记录)</span>
-          </h2>
-          <div class="flex flex-wrap items-center gap-3">
-            <div>
-              <div class="relative">
-                <button @click="submitTrafficDetailsSearch" :disabled="trafficDetails.loading"
-                  class="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-blue-400 disabled:opacity-50"
-                  aria-label="搜索">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.35-5.65a7 7 0 11-14 0 7 7 0 0114 0z"></path>
-                  </svg>
-                </button>
-                <input v-model="trafficDetailsSearchDraft" @keydown.enter="submitTrafficDetailsSearch" placeholder="输入关键词搜索"
-                  class="w-56 bg-gray-900 border border-gray-700 rounded pl-8 pr-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-500">
-              </div>
-              <div v-if="trafficDetailsSearchChanged" class="text-xs text-amber-400 mt-1">
-                搜索词有变更，按回车或点击图标搜索
-              </div>
-            </div>
-            <label class="text-sm text-gray-400 flex items-center gap-2">
-              <span>每页</span>
-              <select :value="trafficDetails.query.pageSize" @change="setTrafficDetailsPageSize(Number(\$event.target.value))"
-                class="bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-gray-200 focus:outline-none focus:border-blue-500">
-                <option v-for="size in trafficDetailPageSizes" :key="size" :value="size">{{ size }}</option>
-              </select>
-            </label>
-            <button @click="refreshAll" :disabled="loading"
-              class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-3 py-1.5 rounded text-sm flex items-center gap-1">
-              <svg class="w-4 h-4" :class="{'animate-spin': loading}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
-              </svg>
-              刷新
-            </button>
-          </div>
-        </div>
-        <div class="p-4">
-          <div v-if="trafficDetails.loading" class="flex items-center justify-center py-8">
-            <svg class="animate-spin w-8 h-8 text-gray-400" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-            </svg>
-          </div>
-          <div v-else-if="!trafficDetails.data?.list?.length" class="text-center text-gray-500 py-8">
-            当前筛选条件下没有匹配结果
-          </div>
-          <template v-else>
-            <div class="overflow-x-auto">
-              <table class="w-full text-sm">
-                <thead>
-                  <tr class="border-b border-gray-700">
-                    <th class="text-left py-2 px-3">序号</th>
-                    <th class="text-left py-2 px-3">根域名</th>
-                    <th class="text-left py-2 px-3">域名</th>
-                    <th class="text-left py-2 px-3">节点</th>
-                    <th class="text-left py-2 px-3">策略组</th>
-                    <th class="text-left py-2 px-3">进程</th>
-                    <th class="text-right py-2 px-3 cursor-pointer hover:text-blue-400" @click="setTrafficDetailsSort('up')">
-                      上传 {{ trafficDetails.query.sort === 'up' ? (trafficDetails.query.order === 'desc' ? '↓' : '↑') : '' }}
-                    </th>
-                    <th class="text-right py-2 px-3 cursor-pointer hover:text-blue-400" @click="setTrafficDetailsSort('down')">
-                      下载 {{ trafficDetails.query.sort === 'down' ? (trafficDetails.query.order === 'desc' ? '↓' : '↑') : '' }}
-                    </th>
-                    <th class="text-right py-2 px-3 cursor-pointer hover:text-blue-400" @click="setTrafficDetailsSort('connections')">
-                      连接数 {{ trafficDetails.query.sort === 'connections' ? (trafficDetails.query.order === 'desc' ? '↓' : '↑') : '' }}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="(item, index) in trafficDetails.data.list" :key="\`\${item.rootDomain}|\${item.domain}|\${item.node}|\${item.policyGroup}|\${item.processPath}\`"
-                    class="border-b border-gray-700/50 hover:bg-gray-700/30">
-                    <td class="py-2 px-3 text-gray-400">{{ (trafficDetails.query.pageNum - 1) * trafficDetails.query.pageSize + index + 1 }}</td>
-                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.rootDomain === '非域名目标' ? '' : item.rootDomain">{{ item.rootDomain === '非域名目标' ? '-' : item.rootDomain }}</td>
-                    <td class="py-2 px-3 truncate max-w-[14rem]" :title="item.domain">{{ item.domain }}</td>
-                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.node">{{ item.node }}</td>
-                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.policyGroup === '未命中策略组' ? '' : item.policyGroup">{{ item.policyGroup === '未命中策略组' ? '-' : item.policyGroup }}</td>
-                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.processPath">{{ item.processName }}</td>
-                    <td class="text-right py-2 px-3 text-blue-400">{{ formatBytes(item.up || 0) }}</td>
-                    <td class="text-right py-2 px-3 text-green-400">{{ formatBytes(item.down || 0) }}</td>
-                    <td class="text-right py-2 px-3 text-gray-300">{{ formatNumber(item.connections || 0) }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <div v-if="trafficDetails.data.total > trafficDetails.query.pageSize" class="flex items-center justify-between mt-4 pt-4 border-t border-gray-700">
-              <div class="text-sm text-gray-400">
-                共 {{ trafficDetails.data.total }} 条，第 {{ trafficDetails.query.pageNum }} / {{ totalPages(trafficDetails.data) }} 页
-              </div>
-              <div class="flex gap-2">
-                <button @click="prevTrafficDetailsPage" :disabled="trafficDetails.query.pageNum <= 1"
-                  class="px-3 py-1 bg-gray-700 rounded disabled:opacity-50 hover:bg-gray-600">上一页</button>
-                <button @click="nextTrafficDetailsPage" :disabled="trafficDetails.query.pageNum >= totalPages(trafficDetails.data)"
-                  class="px-3 py-1 bg-gray-700 rounded disabled:opacity-50 hover:bg-gray-600">下一页</button>
-              </div>
-            </div>
-          </template>
-        </div>
-      </section>
-
-    </main>
-
-  </div>
-
-  <script>
-    const { createApp, ref, computed, watch, onMounted } = Vue
-
-    // 工具函数
-    function formatBytes(bytes, decimals = 2) {
-      if (bytes === 0) return '0 B'
-      const k = 1024
-      const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-      const i = Math.floor(Math.log(bytes) / Math.log(k))
-      return parseFloat((bytes / Math.pow(k, i)).toFixed(decimals)) + ' ' + sizes[i]
-    }
-
-    function formatNumber(num) {
-      return num?.toLocaleString('zh-CN') || '0'
-    }
-
-    // API 客户端
-    class Api {
-      constructor(baseUrl = '') {
-        this.baseUrl = baseUrl
-      }
-
-      async request(path, params) {
-        let url = \`\${this.baseUrl}\${path}\`
-        if (params) {
-          const searchParams = new URLSearchParams()
-          for (const [key, value] of Object.entries(params)) {
-            if (value !== undefined && value !== null) searchParams.append(key, String(value))
-          }
-          const qs = searchParams.toString()
-          if (qs) url += \`?\${qs}\`
-        }
-        const res = await fetch(url)
-        if (!res.ok) throw new Error(\`请求失败: \${res.status}\`)
-        return res.json()
-      }
-
-      async getOverview(params) { return this.request('/v1/stats/overview', params) }
-      async getTrafficDetails(params) { return this.request('/v1/stats/traffic-details', params) }
-      async getHistoryMonths() { return this.request('/v1/stats/history/months') }
-    }
-
-    // 存储
-    const storage = {
-      get(key, def) {
-        try { return JSON.parse(localStorage.getItem(key)) ?? def }
-        catch { return def }
-      },
-      set(key, val) { localStorage.setItem(key, JSON.stringify(val)) }
-    }
-
-    const trafficDetailPageSizes = [10, 20, 50, 100]
-    const trafficDetailSortFields = ['up', 'down', 'connections']
-
-    function getStoredTrafficDetailQuery() {
-      const query = storage.get('trafficDetailsQuery', {})
-      return {
-        sort: trafficDetailSortFields.includes(query.sort) ? query.sort : 'down',
-        order: query.order === 'asc' ? 'asc' : 'desc',
-        pageNum: 1,
-        pageSize: trafficDetailPageSizes.includes(Number(query.pageSize)) ? Number(query.pageSize) : 50
-      }
-    }
-
-    createApp({
-      setup() {
-        const api = new Api()
-
-        // 状态
-        const loading = ref(false)
-        const overview = ref(null)
-        const currentMonth = ref('')
-        const historyMonths = ref([])
-        const selectedMonth = ref('')
-        const selectedDay = ref('')
-        const availableDays = ref([])
-        const currentScope = ref(storage.get('currentScope', 'all'))
-        const trafficDetails = ref({ loading: false, data: null, query: getStoredTrafficDetailQuery() })
-        const trafficDetailsSearchDraft = ref('')
-
-        const scopeOptions = [
-          { value: 'all', label: '全部' },
-          { value: 'proxy', label: '代理' },
-          { value: 'nonProxy', label: '非代理' }
-        ]
-
-        // 计算属性
-        const scopeLabel = computed(() => scopeOptions.find((item) => item.value === currentScope.value)?.label || '全部')
-        const dayOptions = computed(() => availableDays.value)
-        const trafficDetailsSearchChanged = computed(() => trafficDetailsSearchDraft.value !== (trafficDetails.value.query.keyword || ''))
-
-        // 方法
-        const totalPages = (data) => Math.ceil(data.total / data.pageSize) || 1
-
-        const setScope = (scope) => {
-          currentScope.value = scope
-          storage.set('currentScope', scope)
-          trafficDetails.value.query.pageNum = 1
-          resetTrafficDetailsSearch()
-          refreshAll()
-        }
-
-        const resetTrafficDetailsSearch = () => {
-          trafficDetailsSearchDraft.value = ''
-          trafficDetails.value.query.keyword = ''
-          trafficDetails.value.query.pageNum = 1
-        }
-
-        const submitTrafficDetailsSearch = () => {
-          const keyword = trafficDetailsSearchDraft.value.trim()
-          trafficDetailsSearchDraft.value = keyword
-          trafficDetails.value.query.keyword = keyword
-          trafficDetails.value.query.pageNum = 1
-          fetchTrafficDetails()
-        }
-
-        const fetchTrafficDetails = async () => {
-          trafficDetails.value.loading = true
-          try {
-            const params = { ...trafficDetails.value.query, scope: currentScope.value }
-            if (!params.keyword) delete params.keyword
-            if (selectedMonth.value) params.month = selectedMonth.value
-            if (selectedDay.value) params.day = selectedDay.value
-            trafficDetails.value.data = await api.getTrafficDetails(params)
-          } catch (e) {
-            console.error('获取流量统计明细失败:', e)
-            trafficDetails.value.data = null
-          } finally {
-            trafficDetails.value.loading = false
-          }
-        }
-
-        const saveTrafficDetailPreferences = () => {
-          storage.set('trafficDetailsQuery', {
-            sort: trafficDetails.value.query.sort,
-            order: trafficDetails.value.query.order,
-            pageSize: trafficDetails.value.query.pageSize
-          })
-        }
-
-        const setTrafficDetailsSort = (field) => {
-          if (!trafficDetailSortFields.includes(field)) return
-          if (trafficDetails.value.query.sort === field) {
-            trafficDetails.value.query.order = trafficDetails.value.query.order === 'desc' ? 'asc' : 'desc'
-          } else {
-            trafficDetails.value.query.sort = field
-            trafficDetails.value.query.order = 'desc'
-          }
-          trafficDetails.value.query.pageNum = 1
-          saveTrafficDetailPreferences()
-          fetchTrafficDetails()
-        }
-
-        const setTrafficDetailsPageSize = (pageSize) => {
-          if (!trafficDetailPageSizes.includes(pageSize)) return
-          trafficDetails.value.query.pageSize = pageSize
-          trafficDetails.value.query.pageNum = 1
-          saveTrafficDetailPreferences()
-          fetchTrafficDetails()
-        }
-
-        const prevTrafficDetailsPage = () => {
-          if (trafficDetails.value.query.pageNum > 1) {
-            trafficDetails.value.query.pageNum--
-            fetchTrafficDetails()
-          }
-        }
-
-        const nextTrafficDetailsPage = () => {
-          if (trafficDetails.value.query.pageNum < totalPages(trafficDetails.value.data)) {
-            trafficDetails.value.query.pageNum++
-            fetchTrafficDetails()
-          }
-        }
-
-        const fetchOverview = async () => {
-          try {
-            const params = { scope: currentScope.value }
-            if (selectedMonth.value) params.month = selectedMonth.value
-            if (selectedDay.value) params.day = selectedDay.value
-            overview.value = await api.getOverview(params)
-            currentMonth.value = overview.value.current_month
-            availableDays.value = overview.value.available_days || []
-            if (selectedDay.value && !availableDays.value.includes(selectedDay.value)) {
-              selectedDay.value = ''
-            }
-          } catch (e) {
-            console.error('获取概览失败:', e)
-          }
-        }
-
-        const fetchHistoryMonths = async () => {
-          try {
-            historyMonths.value = await api.getHistoryMonths()
-          } catch {
-            historyMonths.value = []
-          }
-        }
-
-        const refreshAll = async () => {
-          loading.value = true
-          resetTrafficDetailsSearch()
-          try {
-            await fetchOverview()
-            await fetchTrafficDetails()
-          } finally {
-            loading.value = false
-          }
-        }
-
-        watch(currentScope, (val) => {
-          storage.set('currentScope', val)
-          trafficDetails.value.query.pageNum = 1
-        })
-
-        // 月份变化
-        watch(selectedMonth, () => {
-          selectedDay.value = ''
-          trafficDetails.value.query.pageNum = 1
-          resetTrafficDetailsSearch()
-          refreshAll()
-        })
-
-        watch(selectedDay, () => {
-          trafficDetails.value.query.pageNum = 1
-          resetTrafficDetailsSearch()
-          refreshAll()
-        })
-
-        onMounted(async () => {
-          await fetchHistoryMonths()
-          await refreshAll()
-        })
-
-        return {
-          loading, overview, currentMonth, historyMonths, selectedMonth, selectedDay,
-          trafficDetails, trafficDetailPageSizes, trafficDetailsSearchDraft, trafficDetailsSearchChanged,
-          currentScope, scopeOptions, scopeLabel, dayOptions, totalPages,
-          setTrafficDetailsSort, setTrafficDetailsPageSize, submitTrafficDetailsSearch,
-          prevTrafficDetailsPage, nextTrafficDetailsPage, refreshAll, formatBytes, formatNumber, setScope
-        }
-      }
-    }).mount('#app')
-  </script>
+<body>
+  <main style="font-family: sans-serif; margin: 40px auto; max-width: 720px; line-height: 1.6; color: #e5e7eb; background: #111827; padding: 24px; border-radius: 12px;">
+    <h1 style="margin-top: 0;">流量统计</h1>
+    <p>内嵌 UI 已启用，当前独立 UI 源不可用。</p>
+    <p>如需完整界面，请确认 <code>standalone/index.html</code> 可被插件服务读取，或运行构建脚本将独立 UI 嵌入插件。</p>
+  </main>
 </body>
-</html>
-`
+</html>`
 }
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -997,6 +645,7 @@ if (typeof module !== 'undefined' && module.exports) {
     getTrafficDetailRoot,
     getProcessName,
     cleanMonthFilename,
+    attribution,
     Start,
     Stop,
     onReady,
