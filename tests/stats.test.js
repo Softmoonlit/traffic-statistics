@@ -251,7 +251,7 @@ test('联合明细行应该处理单元素 chains 与 DIRECT/REJECT 空策略组
 
   const rows = plugin.buildTrafficDetailItems(target, 'all').sort((a, b) => a.node.localeCompare(b.node));
   assert.deepStrictEqual(rows.map((row) => row.node), ['DIRECT', 'REJECT']);
-  assert.deepStrictEqual(rows.map((row) => row.policyGroup), ['未命中策略组', '未命中策略组']);
+  assert.deepStrictEqual(rows.map((row) => row.policyGroup), [null, null]);
   assert.strictEqual(rows[0].connections, 1);
   assert.strictEqual(rows[1].connections, 1);
 });
@@ -277,7 +277,7 @@ test('联合明细行应该保留 DIRECT/REJECT 的上层命中策略组', () =>
   });
 });
 
-test('联合明细行应该将非域名目标根域名投影为展示文案', () => {
+test('联合明细行应该保留非域名目标与空命中策略组的 null 语义', () => {
   const target = plugin.createEmptyStats();
 
   plugin.updateStats(target, 1, 2, true, {
@@ -294,7 +294,8 @@ test('联合明细行应该将非域名目标根域名投影为展示文案', ()
   const rows = plugin.buildTrafficDetailItems(target, 'all');
   assert.strictEqual(rows.length, 1);
   assert.strictEqual(rows[0].domain, '192.0.2.1');
-  assert.strictEqual(rows[0].rootDomain, '非域名目标');
+  assert.strictEqual(rows[0].rootDomain, null);
+  assert.strictEqual(rows[0].policyGroup, null);
   assert.notStrictEqual(rows[0].rootDomain, '__NON_DOMAIN_TARGET__');
   assert.notStrictEqual(rows[0].policyGroup, '__NO_POLICY_GROUP__');
 });
@@ -365,8 +366,8 @@ test('联合明细接口应该返回默认每页 50 且按下载降序的分页�
   assert.strictEqual(body.total, 2);
   assert.strictEqual(body.list[0].domain, 'api.example.com');
   assert.strictEqual(body.list[0].down, 40);
-  assert.strictEqual(body.list[1].rootDomain, '非域名目标');
-  assert.strictEqual(body.list[1].policyGroup, '未命中策略组');
+  assert.strictEqual(body.list[1].rootDomain, null);
+  assert.strictEqual(body.list[1].policyGroup, null);
 });
 
 test('概览与联合明细接口应该按相同作用域和日期筛选', async () => {
@@ -590,6 +591,16 @@ test('联合明细接口支持关键词搜索并忽略展示占位文案', async
     tags: [],
     clientIP: '127.0.0.1'
   });
+  plugin.updateStats(monthlyStats, 1, 10, true, {
+    node: 'DIRECT',
+    policyGroup: null,
+    domain: '192.0.2.1',
+    rootDomain: null,
+    processPath: '/usr/local/bin/ip-helper',
+    rule: 'Match',
+    tags: [],
+    clientIP: '127.0.0.1'
+  });
   plugin.updateStats(monthlyStats, 3, 30, true, {
     node: 'US-Proxy',
     policyGroup: '节点',
@@ -614,7 +625,7 @@ test('联合明细接口支持关键词搜索并忽略展示占位文案', async
   assert.strictEqual(response.code, 200);
   assert.strictEqual(body.total, 1);
   assert.deepStrictEqual(body.list.map((row) => row.domain), ['direct.example.com']);
-  assert.deepStrictEqual(body.list.map((row) => row.policyGroup), ['未命中策略组']);
+  assert.deepStrictEqual(body.list.map((row) => row.policyGroup), [null]);
 
   let placeholderResponse = null;
   await routeHandler(
@@ -626,6 +637,16 @@ test('联合明细接口支持关键词搜索并忽略展示占位文案', async
   assert.strictEqual(placeholderResponse.code, 200);
   assert.strictEqual(placeholderBody.total, 0);
 
+  let nonDomainPlaceholderResponse = null;
+  await routeHandler(
+    { method: 'GET', url: '/v1/stats/traffic-details?keyword=%E9%9D%9E%E5%9F%9F%E5%90%8D%E7%9B%AE%E6%A0%87' },
+    { end: (code, headers, body) => { nonDomainPlaceholderResponse = { code, headers, body }; } }
+  );
+
+  const nonDomainPlaceholderBody = JSON.parse(nonDomainPlaceholderResponse.body);
+  assert.strictEqual(nonDomainPlaceholderResponse.code, 200);
+  assert.strictEqual(nonDomainPlaceholderBody.total, 0);
+
   let emptyKeywordResponse = null;
   await routeHandler(
     { method: 'GET', url: '/v1/stats/traffic-details?keyword=' },
@@ -633,7 +654,7 @@ test('联合明细接口支持关键词搜索并忽略展示占位文案', async
   );
 
   const emptyKeywordBody = JSON.parse(emptyKeywordResponse.body);
-  assert.strictEqual(emptyKeywordBody.total, 2);
+  assert.strictEqual(emptyKeywordBody.total, 3);
 });
 
 test('概览与联合明细接口应该按指定月份读取历史月数据', async () => {

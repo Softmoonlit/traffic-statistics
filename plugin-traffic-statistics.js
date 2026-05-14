@@ -484,31 +484,15 @@ const Utils = {
   }
 }
 
-const decodeTrafficDetailKey = (key) => {
-  try {
-    const [rootDomain, domain, node, policyGroup, processPath] = JSON.parse(key)
-    return { rootDomain, domain, node, policyGroup, processPath }
-  } catch (e) {
-    return null
-  }
-}
-
-const presentTrafficDetailValue = (row) => ({
-  ...row,
-  rootDomain: row.rootDomain === NON_DOMAIN_TARGET ? '非域名目标' : row.rootDomain,
-  policyGroup: row.policyGroup === NO_POLICY_GROUP ? '未命中策略组' : row.policyGroup,
-  processName: getProcessName(row.processPath)
-})
-
 const trafficDetailMatchesKeyword = (row, keyword) => {
   const normalizedKeyword = String(keyword || '').trim().toLowerCase()
   if (!normalizedKeyword) return true
 
   return [
-    row.rootDomain === '非域名目标' ? '' : row.rootDomain,
+    row.rootDomain,
     row.domain,
     row.node,
-    row.policyGroup === '未命中策略组' ? '' : row.policyGroup,
+    row.policyGroup,
     row.processName,
     row.processPath
   ].some((value) => String(value || '').toLowerCase().includes(normalizedKeyword))
@@ -517,16 +501,17 @@ const trafficDetailMatchesKeyword = (row, keyword) => {
 const buildTrafficDetailItems = (target, scope = 'all') => {
   return Object.entries(target?.trafficDetails || {})
     .map(([key, value]) => {
-      const decoded = decodeTrafficDetailKey(key)
+      const decoded = attribution.keyToAttribution(key)
       if (!decoded) return null
       const projected = projectTrafficBucket(value, scope)
       if (projected.up <= 0 && projected.down <= 0 && projected.hits <= 0) return null
-      return presentTrafficDetailValue({
+      return {
         ...decoded,
+        processName: getProcessName(decoded.processPath),
         up: projected.up,
         down: projected.down,
         connections: projected.hits
-      })
+      }
     })
     .filter(Boolean)
 }
