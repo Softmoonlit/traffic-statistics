@@ -16,8 +16,6 @@ window[Plugin.id] = window[Plugin.id] || {
 
 const store = window[Plugin.id].state
 
-const NON_DOMAIN_TARGET = '__NON_DOMAIN_TARGET__'
-const NO_POLICY_GROUP = '__NO_POLICY_GROUP__'
 const TRAFFIC_DETAIL_PAGE_SIZES = new Set([10, 20, 50, 100])
 const TRAFFIC_DETAIL_SORT_FIELDS = new Set(['up', 'down', 'connections'])
 
@@ -55,30 +53,6 @@ const getRootDomain = (host) => {
   return parts.slice(-2).join('.')
 }
 
-const isDomainTarget = (target) => {
-  if (!target) return false
-  const hostname = target.split(':')[0].replace(/[\[\]]/g, '').replace(/\.$/, '')
-  if (!hostname.includes('.')) return false
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) return false
-  if (/^[a-f0-9:]+$/i.test(hostname) && hostname.includes(':')) return false
-  return /[a-z]/i.test(hostname)
-}
-
-const getTrafficDetailRoot = (domain) => (isDomainTarget(domain) ? getRootDomain(domain) : NON_DOMAIN_TARGET)
-
-const getProcessName = (processPath = 'system') => {
-  const parts = String(processPath || 'system').split(/[\\/]/)
-  return parts[parts.length - 1] || processPath || 'system'
-}
-
-const getChainAttribution = (chains = []) => {
-  const validChains = Array.isArray(chains) ? chains.filter(Boolean) : []
-  return {
-    node: validChains.length > 0 ? validChains[0] : 'DIRECT',
-    policyGroup: validChains.length > 1 ? validChains[validChains.length - 1] : NO_POLICY_GROUP
-  }
-}
-
 const isNonProxyNodeName = (name) => {
   return name === 'DIRECT' || name === 'REJECT'
 }
@@ -93,7 +67,7 @@ const attribution = {
     const policyGroup = validChains.length > 1 ? validChains[validChains.length - 1] : null
     const domain = host || 'unknown'
     const rootDomain = attribution.getRootDomain(domain)
-    const isDomain = isDomainTarget(domain)
+    const isDomain = attribution.isDomainTarget(domain)
     return {
       rootDomain: isDomain ? rootDomain : null,
       domain,
@@ -105,6 +79,20 @@ const attribution = {
 
   getRootDomain(host) {
     return getRootDomain(host)
+  },
+
+  isDomainTarget(target) {
+    if (!target) return false
+    const hostname = target.split(':')[0].replace(/[\[\]]/g, '').replace(/\.$/, '')
+    if (!hostname.includes('.')) return false
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) return false
+    if (/^[a-f0-9:]+$/i.test(hostname) && hostname.includes(':')) return false
+    return /[a-z]/i.test(hostname)
+  },
+
+  getProcessName(processPath = 'system') {
+    const parts = String(processPath || 'system').split(/[\\/]/)
+    return parts[parts.length - 1] || processPath || 'system'
   },
 
   attributionToKey(record) {
@@ -505,12 +493,12 @@ const buildTrafficDetailItems = (target, scope = 'all') => {
       if (!decoded) return null
       const projected = projectTrafficBucket(value, scope)
       if (projected.up <= 0 && projected.down <= 0 && projected.hits <= 0) return null
-      return {
-        ...decoded,
-        processName: getProcessName(decoded.processPath),
-        up: projected.up,
-        down: projected.down,
-        connections: projected.hits
+        return {
+          ...decoded,
+          processName: attribution.getProcessName(decoded.processPath),
+          up: projected.up,
+          down: projected.down,
+          connections: projected.hits
       }
     })
     .filter(Boolean)
@@ -738,10 +726,10 @@ const getEmbeddedUI = () => {
                   <tr v-for="(item, index) in trafficDetails.data.list" :key="\`\${item.rootDomain}|\${item.domain}|\${item.node}|\${item.policyGroup}|\${item.processPath}\`"
                     class="border-b border-gray-700/50 hover:bg-gray-700/30">
                     <td class="py-2 px-3 text-gray-400">{{ (trafficDetails.query.pageNum - 1) * trafficDetails.query.pageSize + index + 1 }}</td>
-                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.rootDomain === '非域名目标' ? '' : item.rootDomain">{{ item.rootDomain === '非域名目标' ? '-' : item.rootDomain }}</td>
+                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.rootDomain || ''">{{ item.rootDomain || '-' }}</td>
                     <td class="py-2 px-3 truncate max-w-[14rem]" :title="item.domain">{{ item.domain }}</td>
                     <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.node">{{ item.node }}</td>
-                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.policyGroup === '未命中策略组' ? '' : item.policyGroup">{{ item.policyGroup === '未命中策略组' ? '-' : item.policyGroup }}</td>
+                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.policyGroup || ''">{{ item.policyGroup || '-' }}</td>
                     <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.processPath">{{ item.processName }}</td>
                     <td class="text-right py-2 px-3 text-blue-400">{{ formatBytes(item.up || 0) }}</td>
                     <td class="text-right py-2 px-3 text-green-400">{{ formatBytes(item.down || 0) }}</td>
@@ -1024,13 +1012,9 @@ if (typeof module !== 'undefined' && module.exports) {
     createMonthlyStats,
     updateStats,
     getRootDomain,
-    isNonProxyNodeName,
     projectTrafficBucket,
     projectRankValue,
     buildTrafficDetailItems,
-    getChainAttribution,
-    getTrafficDetailRoot,
-    getProcessName,
     cleanMonthFilename,
     attribution,
     Start,

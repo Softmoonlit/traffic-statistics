@@ -116,9 +116,17 @@ test('投影函数应该正确输出 all/proxy/nonProxy 结果', () => {
 });
 
 test('节点语义判断应该正确', () => {
-  assert.strictEqual(plugin.isNonProxyNodeName('DIRECT'), true);
-  assert.strictEqual(plugin.isNonProxyNodeName('REJECT'), true);
-  assert.strictEqual(plugin.isNonProxyNodeName('US-Proxy'), false);
+  assert.strictEqual(plugin.attribution.isNonProxyNodeName('DIRECT'), true);
+  assert.strictEqual(plugin.attribution.isNonProxyNodeName('REJECT'), true);
+  assert.strictEqual(plugin.attribution.isNonProxyNodeName('US-Proxy'), false);
+});
+
+test('module.exports 应清理旧归因导出并暴露 attribution 对象', () => {
+  assert.strictEqual(typeof plugin.attribution, 'object');
+  assert.strictEqual('getChainAttribution' in plugin, false);
+  assert.strictEqual('getTrafficDetailRoot' in plugin, false);
+  assert.strictEqual('getProcessName' in plugin, false);
+  assert.strictEqual('isNonProxyNodeName' in plugin, false);
 });
 
 test('月份文件名清理应该去掉版本后缀并过滤无关文件', () => {

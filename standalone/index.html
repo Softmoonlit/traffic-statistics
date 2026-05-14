@@ -137,10 +137,10 @@
                   <tr v-for="(item, index) in trafficDetails.data.list" :key="`${item.rootDomain}|${item.domain}|${item.node}|${item.policyGroup}|${item.processPath}`"
                     class="border-b border-gray-700/50 hover:bg-gray-700/30">
                     <td class="py-2 px-3 text-gray-400">{{ (trafficDetails.query.pageNum - 1) * trafficDetails.query.pageSize + index + 1 }}</td>
-                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.rootDomain === '非域名目标' ? '' : item.rootDomain">{{ item.rootDomain === '非域名目标' ? '-' : item.rootDomain }}</td>
+                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.rootDomain || ''">{{ item.rootDomain || '-' }}</td>
                     <td class="py-2 px-3 truncate max-w-[14rem]" :title="item.domain">{{ item.domain }}</td>
                     <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.node">{{ item.node }}</td>
-                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.policyGroup === '未命中策略组' ? '' : item.policyGroup">{{ item.policyGroup === '未命中策略组' ? '-' : item.policyGroup }}</td>
+                    <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.policyGroup || ''">{{ item.policyGroup || '-' }}</td>
                     <td class="py-2 px-3 truncate max-w-[10rem]" :title="item.processPath">{{ item.processName }}</td>
                     <td class="text-right py-2 px-3 text-blue-400">{{ formatBytes(item.up || 0) }}</td>
                     <td class="text-right py-2 px-3 text-green-400">{{ formatBytes(item.down || 0) }}</td>
