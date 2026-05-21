@@ -7,6 +7,14 @@
     "build:dev": "node build.js --dev",
     "test": "node --test tests/*.test.js"
   },
-  "keywords": ["clash", "gui", "traffic", "statistics"],
-  "license": "GPL-3.0"
+  "keywords": [
+    "clash",
+    "gui",
+    "traffic",
+    "statistics"
+  ],
+  "license": "GPL-3.0",
+  "devDependencies": {
+    "@ai-hero/sandcastle": "^0.5.10"
+  }
 }

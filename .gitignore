@@ -29,7 +29,5 @@ __pycache__/
 skills-lock.json
 .scratch/
 docs/
-CONTEXT.md
-AGENT.md
-
-# 构建产物 dist 需要保留，用于直接安装插件
+AGENTS.md
+.sandcastle/
